@@ -1,4 +1,10 @@
-import type { OptionKey, QuestionCategory, QuestionDifficulty, QuestionOption } from '@/db/schema';
+import type {
+  OptionKey,
+  QuestionCategory,
+  QuestionDifficulty,
+  QuestionImage,
+  QuestionOption,
+} from '@/db/schema';
 
 export type ImportFormat = 'CSV' | 'JSON' | 'MOODLE_XML' | 'AIKEN' | 'GIFT';
 
@@ -7,10 +13,95 @@ export interface ParsedQuestionInput {
   subtopic: string;
   difficulty: QuestionDifficulty;
   questionText: string;
+  questionImages?: QuestionImage[];
   options: QuestionOption[];
   correctOption: OptionKey | null;
   explanation: string;
   sourceFormat: ImportFormat | 'MANUAL';
+}
+
+interface AssetEntry {
+  status?: string;
+  content_type?: string;
+  data_url?: string;
+  url?: string;
+}
+
+function isValidImageSource(src: string): boolean {
+  const s = src.trim();
+  return (
+    s.startsWith('data:image/') ||
+    s.startsWith('http://') ||
+    s.startsWith('https://') ||
+    s.startsWith('/')
+  );
+}
+
+function resolveAssetUrl(rawUrl: string, assetsMap?: Record<string, AssetEntry>): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (assetsMap && assetsMap[trimmed]) {
+    const asset = assetsMap[trimmed];
+    if (asset.data_url && isValidImageSource(asset.data_url)) {
+      return asset.data_url;
+    }
+  }
+  return isValidImageSource(trimmed) ? trimmed : '';
+}
+
+function extractImages(
+  raw: unknown,
+  assetsMap?: Record<string, AssetEntry>
+): QuestionImage[] {
+  if (!raw) return [];
+  const list = Array.isArray(raw) ? raw : [raw];
+  const images: QuestionImage[] = [];
+
+  for (const entry of list) {
+    if (typeof entry === 'string') {
+      // Mendukung banyak URL dipisah "|" atau newline di CSV
+      const parts = entry.startsWith('data:image/') ? [entry] : entry.split(/[|\n]+/);
+      for (const p of parts) {
+        const resolved = resolveAssetUrl(p, assetsMap);
+        if (resolved) images.push({ url: resolved });
+      }
+    } else if (entry && typeof entry === 'object') {
+      const obj = entry as Record<string, unknown>;
+      const directDataUrl = typeof obj.data_url === 'string' ? obj.data_url : '';
+      const rawUrl =
+        typeof obj.url === 'string'
+          ? obj.url
+          : typeof obj.src === 'string'
+            ? obj.src
+            : '';
+      const resolved = directDataUrl && isValidImageSource(directDataUrl)
+        ? directDataUrl.trim()
+        : resolveAssetUrl(rawUrl, assetsMap);
+      if (resolved) {
+        const alt = String(obj.alt || obj.title || '').trim();
+        images.push(alt ? { url: resolved, alt } : { url: resolved });
+      }
+    }
+  }
+
+  return images;
+}
+
+function buildTkpScores(optionCount: number, rawCorrect: OptionKey, keys: OptionKey[]): number[] {
+  if (OPTION_KEYS.includes(rawCorrect) && keys.includes(rawCorrect)) {
+    const scores = new Array<number>(optionCount).fill(1);
+    let nextScore = 4;
+    for (let i = 0; i < optionCount; i++) {
+      if (keys[i] === rawCorrect) {
+        scores[i] = 5;
+      } else {
+        scores[i] = Math.max(1, nextScore);
+        nextScore = Math.max(1, nextScore - 1);
+      }
+    }
+    return scores;
+  }
+  return Array.from({ length: optionCount }, (_, i) => Math.max(1, 5 - i));
 }
 
 export interface ParseResult {
@@ -125,23 +216,35 @@ export function parseCsvQuestions(content: string): ParseResult {
   const iSub = idx(['subtopic', 'subtopik', 'topik']);
   const iDiff = idx(['difficulty', 'kesulitan', 'tingkat']);
   const iQ = idx(['question_text', 'question', 'soal', 'pertanyaan']);
+  const iQImg = idx([
+    'question_image',
+    'question_images',
+    'gambar_pertanyaan',
+    'gambar pertanyaan url',
+    'gambar_soal',
+  ]);
   const iA = idx(['option_a', 'opsi_a', 'a']);
   const iB = idx(['option_b', 'opsi_b', 'b']);
   const iC = idx(['option_c', 'opsi_c', 'c']);
   const iD = idx(['option_d', 'opsi_d', 'd']);
   const iE = idx(['option_e', 'opsi_e', 'e']);
-  const iCorrect = idx(['correct_option', 'kunci', 'jawaban', 'answer']);
+  const iImgA = idx(['option_a_image', 'gambar_a', 'gambar a url']);
+  const iImgB = idx(['option_b_image', 'gambar_b', 'gambar b url']);
+  const iImgC = idx(['option_c_image', 'gambar_c', 'gambar c url']);
+  const iImgD = idx(['option_d_image', 'gambar_d', 'gambar d url']);
+  const iImgE = idx(['option_e_image', 'gambar_e', 'gambar e url']);
+  const iCorrect = idx(['correct_option', 'kunci_jawaban', 'kunci jawaban', 'kunci', 'jawaban', 'answer']);
   const iScoreA = idx(['score_a', 'poin_a', 'bobot_a']);
   const iScoreB = idx(['score_b', 'poin_b', 'bobot_b']);
   const iScoreC = idx(['score_c', 'poin_c', 'bobot_c']);
   const iScoreD = idx(['score_d', 'poin_d', 'bobot_d']);
   const iScoreE = idx(['score_e', 'poin_e', 'bobot_e']);
-  const iExp = idx(['explanation', 'pembahasan', 'penjelasan']);
+  const iExp = idx(['explanation', 'pembahasan', 'penjelasan', 'keterangan']);
 
   if (iQ === -1 || iA === -1 || iB === -1) {
     return {
       questions: [],
-      errors: ['Header CSV wajib memuat minimal kolom: question_text (atau soal), option_a, option_b.'],
+      errors: ['Header CSV wajib memuat minimal kolom: question_text (atau soal/pertanyaan), option_a (atau A), option_b (atau B).'],
     };
   }
 
@@ -150,40 +253,69 @@ export function parseCsvQuestions(content: string): ParseResult {
 
   for (let r = 1; r < rows.length; r++) {
     const row = rows[r];
-    const qText = row[iQ]?.trim();
-    if (!qText) {
+    const qText = row[iQ]?.trim() || '';
+    const questionImages = iQImg !== -1 ? extractImages(row[iQImg]) : [];
+    if (!qText && questionImages.length === 0) {
       errors.push(`Baris ${r + 1}: teks soal kosong.`);
       continue;
     }
 
     const category = normalizeCategory(iCat !== -1 ? row[iCat] : 'TWK');
-    const subtopic = (iSub !== -1 ? row[iSub] : '') || 'Umum';
     const difficulty = normalizeDifficulty(iDiff !== -1 ? row[iDiff] : 'SEDANG');
     const explanation = (iExp !== -1 ? row[iExp] : '') || '';
     const rawCorrect = (iCorrect !== -1 ? row[iCorrect] : '').trim().toUpperCase() as OptionKey;
     const scoreCols = [iScoreA, iScoreB, iScoreC, iScoreD, iScoreE];
     const optCols = [iA, iB, iC, iD, iE];
+    const imgOptCols = [iImgA, iImgB, iImgC, iImgD, iImgE];
 
-    const options: QuestionOption[] = [];
+    const hasExplicitTkpScores =
+      category === 'TKP' && scoreCols.some((c) => c !== -1 && Boolean(row[c]?.trim()));
+
+    const rawOptions: Array<{ key: OptionKey; text: string; images: QuestionImage[]; explicitScore?: number }> = [];
     for (let k = 0; k < 5; k++) {
       const col = optCols[k];
-      const text = col !== -1 ? row[col]?.trim() : '';
-      if (!text) continue;
+      const text = col !== -1 ? row[col]?.trim() || '' : '';
+      const images = imgOptCols[k] !== -1 ? extractImages(row[imgOptCols[k]]) : [];
+      if (!text && images.length === 0) continue;
       const key = OPTION_KEYS[k];
-      let score = 0;
-      if (category === 'TKP') {
-        const sCol = scoreCols[k];
-        score = sCol !== -1 && row[sCol] ? Number(row[sCol]) || 1 : 5 - k;
-      } else {
-        score = rawCorrect === key ? 5 : 0;
-      }
-      options.push({ key, text, score });
+      const sCol = scoreCols[k];
+      const explicitScore = sCol !== -1 && row[sCol]?.trim() ? Number(row[sCol]) || 1 : undefined;
+      rawOptions.push({ key, text: text || key, images, explicitScore });
     }
 
-    if (options.length < 2) {
+    if (rawOptions.length < 2) {
       errors.push(`Baris ${r + 1}: minimal harus memiliki 2 opsi jawaban.`);
       continue;
     }
+
+    const fallbackTkpScores =
+      category === 'TKP' && !hasExplicitTkpScores
+        ? buildTkpScores(
+            rawOptions.length,
+            rawCorrect,
+            rawOptions.map((o) => o.key)
+          )
+        : [];
+
+    const options: QuestionOption[] = rawOptions.map((o, idxOpt) => {
+      let score = 0;
+      if (category === 'TKP') {
+        score = hasExplicitTkpScores ? (o.explicitScore ?? 1) : fallbackTkpScores[idxOpt];
+      } else {
+        score = rawCorrect === o.key ? 5 : 0;
+      }
+      return {
+        key: o.key,
+        text: o.text,
+        score,
+        ...(o.images.length > 0 ? { images: o.images } : {}),
+      };
+    });
+
+    const hasAnyImage = questionImages.length > 0 || options.some((o) => (o.images?.length ?? 0) > 0);
+    const subtopic =
+      (iSub !== -1 ? row[iSub]?.trim() : '') ||
+      (hasAnyImage && category === 'TIU' ? 'Figural' : 'Umum');
 
     const correctOption =
       category === 'TKP'
@@ -196,7 +328,8 @@ export function parseCsvQuestions(content: string): ParseResult {
       category,
       subtopic,
       difficulty,
-      questionText: qText,
+      questionText: qText || 'Perhatikan gambar berikut!',
+      questionImages,
       options,
       correctOption,
       explanation,
@@ -210,47 +343,123 @@ export function parseCsvQuestions(content: string): ParseResult {
 export function parseJsonQuestions(content: string): ParseResult {
   try {
     const raw = JSON.parse(content);
-    const list = Array.isArray(raw) ? raw : Array.isArray(raw.questions) ? raw.questions : null;
+    const list: Record<string, unknown>[] | null = Array.isArray(raw)
+      ? raw
+      : Array.isArray(raw?.questions)
+        ? raw.questions
+        : Array.isArray(raw?.data_soal)
+          ? raw.data_soal
+          : null;
+
     if (!list) {
-      return { questions: [], errors: ['Format JSON harus berupa array soal atau objek { "questions": [...] }.'] };
+      return {
+        questions: [],
+        errors: [
+          'Format JSON harus berupa array soal [...], objek { "questions": [...] }, atau format CAT BKN { "assets": {...}, "data_soal": [...] }.',
+        ],
+      };
     }
+
+    const assetsMap: Record<string, AssetEntry> | undefined =
+      raw && !Array.isArray(raw) && raw.assets && typeof raw.assets === 'object'
+        ? (raw.assets as Record<string, AssetEntry>)
+        : undefined;
 
     const parsed: ParsedQuestionInput[] = [];
     const errors: string[] = [];
 
     list.forEach((item: Record<string, unknown>, idx: number) => {
-      const questionText = String(item.questionText || item.question_text || item.soal || '').trim();
-      if (!questionText) {
+      const questionText = String(
+        item.questionText || item.question_text || item.soal || item.pertanyaan || ''
+      ).trim();
+      const questionImages = extractImages(
+        item.questionImages ??
+          item.question_images ??
+          item.gambar_pertanyaan ??
+          item.images ??
+          item.gambar,
+        assetsMap
+      );
+
+      if (!questionText && questionImages.length === 0) {
         errors.push(`Item #${idx + 1}: teks soal kosong.`);
         return;
       }
-      const category = normalizeCategory(String(item.category || item.kategori || 'TWK'));
-      const subtopic = String(item.subtopic || item.subtopik || 'Umum').trim();
-      const difficulty = normalizeDifficulty(String(item.difficulty || item.kesulitan || 'SEDANG'));
-      const explanation = String(item.explanation || item.pembahasan || '').trim();
-      const rawCorrect = String(item.correctOption || item.correct_option || item.kunci || '').toUpperCase() as OptionKey;
 
-      let options: QuestionOption[] = [];
-      if (Array.isArray(item.options)) {
-        options = item.options.map((opt: Record<string, unknown>, i: number) => {
-          const key = (String(opt.key || OPTION_KEYS[i] || 'A').toUpperCase()) as OptionKey;
-          const text = String(opt.text || opt.label || '').trim();
-          const score =
+      const category = normalizeCategory(String(item.category || item.kategori || 'TWK'));
+      const difficulty = normalizeDifficulty(String(item.difficulty || item.kesulitan || 'SEDANG'));
+      const explanation = String(
+        item.explanation || item.pembahasan || item.keterangan || ''
+      ).trim();
+      const rawCorrect = String(
+        item.correctOption || item.correct_option || item.kunci_jawaban || item.kunci || ''
+      )
+        .trim()
+        .toUpperCase() as OptionKey;
+
+      const rawOptList = Array.isArray(item.options)
+        ? item.options
+        : Array.isArray(item.pilihan)
+          ? item.pilihan
+          : [];
+
+      const prelimOptions = (rawOptList as Record<string, unknown>[])
+        .map((opt, i) => {
+          const key = String(opt.key || opt.huruf || OPTION_KEYS[i] || 'A')
+            .trim()
+            .toUpperCase() as OptionKey;
+          const text = String(opt.text || opt.teks || opt.label || '').trim();
+          const images = extractImages(
+            opt.images ?? opt.gambar ?? opt.image,
+            assetsMap
+          );
+          const explicitScore =
             typeof opt.score === 'number'
               ? opt.score
-              : category === 'TKP'
-                ? Math.max(1, 5 - i)
-                : rawCorrect === key
-                  ? 5
-                  : 0;
-          return { key, text, score };
-        }).filter((o) => o.text.length > 0);
-      }
+              : typeof opt.bobot === 'number'
+                ? opt.bobot
+                : undefined;
+          return { key, text, images, explicitScore };
+        })
+        .filter((o) => o.text.length > 0 || o.images.length > 0);
 
-      if (options.length < 2) {
+      if (prelimOptions.length < 2) {
         errors.push(`Item #${idx + 1}: opsi jawaban kurang dari 2.`);
         return;
       }
+
+      const hasExplicitScores = prelimOptions.some((o) => typeof o.explicitScore === 'number');
+      const fallbackTkpScores =
+        category === 'TKP' && !hasExplicitScores
+          ? buildTkpScores(
+              prelimOptions.length,
+              rawCorrect,
+              prelimOptions.map((o) => o.key)
+            )
+          : [];
+
+      const options: QuestionOption[] = prelimOptions.map((o, i) => {
+        const score =
+          typeof o.explicitScore === 'number'
+            ? o.explicitScore
+            : category === 'TKP'
+              ? fallbackTkpScores[i]
+              : rawCorrect === o.key
+                ? 5
+                : 0;
+        return {
+          key: o.key,
+          text: o.text || o.key,
+          score,
+          ...(o.images.length > 0 ? { images: o.images } : {}),
+        };
+      });
+
+      const hasAnyImage =
+        questionImages.length > 0 || options.some((o) => (o.images?.length ?? 0) > 0);
+      const subtopic = String(
+        item.subtopic || item.subtopik || (hasAnyImage && category === 'TIU' ? 'Figural' : 'Umum')
+      ).trim();
 
       const correctOption =
         category === 'TKP'
@@ -263,7 +472,8 @@ export function parseJsonQuestions(content: string): ParseResult {
         category,
         subtopic,
         difficulty,
-        questionText,
+        questionText: questionText || 'Perhatikan gambar berikut!',
+        questionImages,
         options,
         correctOption,
         explanation,

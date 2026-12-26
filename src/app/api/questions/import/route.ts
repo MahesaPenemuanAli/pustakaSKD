@@ -51,6 +51,7 @@ export async function POST(req: Request) {
           usageScope,
           packageId: packageId ?? null,
           questionText: q.questionText,
+          questionImages: q.questionImages ?? [],
           options: q.options,
           correctOption: q.correctOption,
           explanation: q.explanation,

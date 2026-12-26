@@ -5,19 +5,26 @@ import { questions } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 import { requireAdmin } from '@/lib/auth';
 
+const imageSchema = z.object({
+  url: z.string().min(5),
+  alt: z.string().optional(),
+});
+
 const updateSchema = z.object({
   category: z.enum(['TWK', 'TIU', 'TKP']).optional(),
   subtopic: z.string().min(1).max(100).optional(),
   difficulty: z.enum(['MUDAH', 'SEDANG', 'SULIT']).optional(),
   usageScope: z.enum(['TRYOUT', 'LATIHAN', 'SEMUA']).optional(),
   packageId: z.number().int().positive().nullable().optional(),
-  questionText: z.string().min(5).optional(),
+  questionText: z.string().optional(),
+  questionImages: z.array(imageSchema).optional(),
   options: z
     .array(
       z.object({
         key: z.enum(['A', 'B', 'C', 'D', 'E']),
-        text: z.string().min(1),
+        text: z.string(),
         score: z.number().int().min(0).max(5),
+        images: z.array(imageSchema).optional(),
       })
     )
     .min(2)

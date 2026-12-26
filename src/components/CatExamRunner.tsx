@@ -13,16 +13,19 @@ import {
   Loader2,
   Lock,
   Send,
+  X,
   XCircle,
+  ZoomIn,
 } from 'lucide-react';
 import { cn, formatDuration } from '@/lib/utils';
 import { SKD_CONFIG } from '@/lib/skd';
-import type { OptionKey, QuestionCategory } from '@/db/schema';
+import type { OptionKey, QuestionCategory, QuestionImage } from '@/db/schema';
 
 interface ExamOption {
   key: OptionKey;
   text: string;
   score?: number;
+  images?: QuestionImage[];
 }
 
 interface ExamQuestion {
@@ -31,9 +34,17 @@ interface ExamQuestion {
   subtopic: string;
   difficulty: string;
   questionText: string;
+  questionImages?: QuestionImage[];
   options: ExamOption[];
   correctOption?: OptionKey | null;
   explanation?: string;
+}
+
+function isRedundantOptionLabel(opt: ExamOption): boolean {
+  const hasImgs = Boolean(opt.images && opt.images.length > 0);
+  if (!hasImgs) return false;
+  const t = opt.text.trim().toUpperCase();
+  return t === '' || t === opt.key || t === `PILIHAN ${opt.key}`;
 }
 
 interface AttemptData {
@@ -76,6 +87,7 @@ export function CatExamRunner({ attemptId }: { attemptId: number }) {
   const [confirmModal, setConfirmModal] = useState(false);
   const [reviewFilter, setReviewFilter] = useState<'ALL' | 'WRONG' | 'CORRECT' | 'UNANSWERED'>('ALL');
   const [matrixCategory, setMatrixCategory] = useState<'ALL' | QuestionCategory>('ALL');
+  const [zoomedImage, setZoomedImage] = useState<QuestionImage | null>(null);
 
   const autoSubmittedRef = useRef(false);
 
@@ -445,11 +457,36 @@ export function CatExamRunner({ attemptId }: { attemptId: number }) {
                   {q.questionText}
                 </p>
 
+                {q.questionImages && q.questionImages.length > 0 ? (
+                  <div className="mt-3 flex flex-wrap gap-3">
+                    {q.questionImages.map((img, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => setZoomedImage(img)}
+                        className="group relative overflow-hidden rounded-md border border-paper-300 bg-white p-2 transition hover:border-ink-500"
+                        title="Klik untuk memperbesar gambar"
+                      >
+                        <img
+                          src={img.url}
+                          alt={img.alt || `Gambar soal ${idx + 1}`}
+                          className="max-h-56 w-auto max-w-full object-contain"
+                        />
+                        <span className="absolute right-1.5 top-1.5 rounded bg-ink-950/75 p-1 text-white opacity-0 transition group-hover:opacity-100">
+                          <ZoomIn className="h-3.5 w-3.5" />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+
                 <div className="mt-4 space-y-2">
                   {q.options.map((opt) => {
                     const isPicked = chosen === opt.key;
                     const isBest =
                       q.category === 'TKP' ? opt.score === 5 : opt.key === q.correctOption;
+                    const optImages = opt.images || [];
+                    const hideText = isRedundantOptionLabel(opt);
 
                     return (
                       <div
@@ -465,7 +502,28 @@ export function CatExamRunner({ attemptId }: { attemptId: number }) {
                       >
                         <div className="flex items-start gap-2.5">
                           <span className="font-mono font-bold">{opt.key}.</span>
-                          <span>{opt.text}</span>
+                          <div className="space-y-2">
+                            {!hideText ? <span>{opt.text}</span> : null}
+                            {optImages.length > 0 ? (
+                              <div className="flex flex-wrap gap-2">
+                                {optImages.map((img, imgIdx) => (
+                                  <button
+                                    key={imgIdx}
+                                    type="button"
+                                    onClick={() => setZoomedImage(img)}
+                                    className="rounded border border-paper-300 bg-white p-1.5 hover:border-ink-500"
+                                    title="Klik untuk memperbesar"
+                                  >
+                                    <img
+                                      src={img.url}
+                                      alt={img.alt || `Gambar opsi ${opt.key}`}
+                                      className="max-h-28 w-auto max-w-[200px] object-contain"
+                                    />
+                                  </button>
+                                ))}
+                              </div>
+                            ) : null}
+                          </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-2 font-mono text-[11px]">
                           {isPicked ? (
@@ -494,6 +552,32 @@ export function CatExamRunner({ attemptId }: { attemptId: number }) {
             ))}
           </div>
         </section>
+
+        {zoomedImage ? (
+          <div
+            onClick={() => setZoomedImage(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/80 p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative max-h-[90vh] max-w-4xl overflow-auto rounded-lg bg-white p-4 shadow-2xl"
+            >
+              <button
+                type="button"
+                onClick={() => setZoomedImage(null)}
+                className="absolute right-3 top-3 rounded-md bg-ink-950 p-1.5 text-white hover:bg-ink-700"
+                aria-label="Tutup gambar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+              <img
+                src={zoomedImage.url}
+                alt={zoomedImage.alt || 'Pratinjau gambar'}
+                className="max-h-[82vh] w-auto object-contain"
+              />
+            </div>
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -592,9 +676,42 @@ export function CatExamRunner({ attemptId }: { attemptId: number }) {
                 {currentQuestion.questionText}
               </div>
 
-              <div className="mt-6 space-y-2.5">
+              {currentQuestion.questionImages && currentQuestion.questionImages.length > 0 ? (
+                <div className="mt-4 flex flex-wrap gap-3">
+                  {currentQuestion.questionImages.map((img, imgIdx) => (
+                    <button
+                      key={imgIdx}
+                      type="button"
+                      onClick={() => setZoomedImage(img)}
+                      className="group relative overflow-hidden rounded-md border border-paper-300 bg-white p-2.5 transition hover:border-ink-600"
+                      title="Klik untuk memperbesar gambar"
+                    >
+                      <img
+                        src={img.url}
+                        alt={img.alt || `Gambar soal ${currentIndex + 1}`}
+                        className="max-h-72 w-auto max-w-full object-contain"
+                      />
+                      <span className="absolute right-2 top-2 rounded bg-ink-950/75 p-1 text-white opacity-0 transition group-hover:opacity-100">
+                        <ZoomIn className="h-3.5 w-3.5" />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+
+              <div
+                className={cn(
+                  'mt-6',
+                  currentQuestion.options.every((o) => isRedundantOptionLabel(o))
+                    ? 'grid gap-3 sm:grid-cols-2 lg:grid-cols-3'
+                    : 'space-y-2.5'
+                )}
+              >
                 {currentQuestion.options.map((opt) => {
                   const selected = currentSelected === opt.key;
+                  const optImages = opt.images || [];
+                  const hideText = isRedundantOptionLabel(opt);
+
                   return (
                     <button
                       key={opt.key}
@@ -620,7 +737,29 @@ export function CatExamRunner({ attemptId }: { attemptId: number }) {
                       >
                         {opt.key}
                       </span>
-                      <span className="text-sm leading-relaxed text-ink-900">{opt.text}</span>
+                      <div className="flex-1 space-y-2">
+                        {!hideText ? (
+                          <span className="block text-sm leading-relaxed text-ink-900">
+                            {opt.text}
+                          </span>
+                        ) : null}
+                        {optImages.length > 0 ? (
+                          <div className="flex flex-wrap gap-2">
+                            {optImages.map((img, imgIdx) => (
+                              <div
+                                key={imgIdx}
+                                className="rounded border border-paper-200 bg-white p-1.5"
+                              >
+                                <img
+                                  src={img.url}
+                                  alt={img.alt || `Pilihan ${opt.key}`}
+                                  className="max-h-36 w-auto max-w-full object-contain"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
                     </button>
                   );
                 })}
@@ -800,6 +939,32 @@ export function CatExamRunner({ attemptId }: { attemptId: number }) {
                 Ya, Kumpulkan Jawaban
               </button>
             </div>
+          </div>
+        </div>
+      ) : null}
+
+      {zoomedImage ? (
+        <div
+          onClick={() => setZoomedImage(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/80 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-h-[90vh] max-w-4xl overflow-auto rounded-lg bg-white p-4 shadow-2xl"
+          >
+            <button
+              type="button"
+              onClick={() => setZoomedImage(null)}
+              className="absolute right-3 top-3 rounded-md bg-ink-950 p-1.5 text-white hover:bg-ink-700"
+              aria-label="Tutup gambar"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <img
+              src={zoomedImage.url}
+              alt={zoomedImage.alt || 'Pratinjau gambar'}
+              className="max-h-[82vh] w-auto object-contain"
+            />
           </div>
         </div>
       ) : null}

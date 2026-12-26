@@ -10,6 +10,7 @@ import {
   Download,
   FileUp,
   FolderKanban,
+  ImagePlus,
   Info,
   Loader2,
   Lock,
@@ -28,6 +29,7 @@ import type {
   OptionKey,
   QuestionCategory,
   QuestionDifficulty,
+  QuestionImage,
   QuestionOption,
   QuestionUsageScope,
 } from '@/db/schema';
@@ -44,6 +46,7 @@ interface QuestionRow {
   usageScope: QuestionUsageScope;
   packageId: number | null;
   questionText: string;
+  questionImages?: QuestionImage[];
   options: QuestionOption[];
   correctOption: OptionKey | null;
   explanation: string;
@@ -137,6 +140,7 @@ export function AdminStudio({ initialTab = 'tryout' }: { initialTab?: AdminPilla
   const [formUsageScope, setFormUsageScope] = useState<QuestionUsageScope>('TRYOUT');
   const [formPackageId, setFormPackageId] = useState<number | null>(null);
   const [formQuestionText, setFormQuestionText] = useState('');
+  const [formQuestionImages, setFormQuestionImages] = useState<QuestionImage[]>([]);
   const [formOptions, setFormOptions] = useState<QuestionOption[]>(DEFAULT_OPTIONS);
   const [formCorrect, setFormCorrect] = useState<OptionKey>('A');
   const [formExplanation, setFormExplanation] = useState('');
@@ -148,6 +152,7 @@ export function AdminStudio({ initialTab = 'tryout' }: { initialTab?: AdminPilla
   const [importDefaultCat, setImportDefaultCat] = useState<QuestionCategory>('TWK');
   const [importScope, setImportScope] = useState<QuestionUsageScope>('TRYOUT');
   const [importText, setImportText] = useState('');
+  const [importFileMeta, setImportFileMeta] = useState<{ name: string; size: number } | null>(null);
   const [previewList, setPreviewList] = useState<ParsedQuestionInput[]>([]);
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
@@ -354,6 +359,7 @@ export function AdminStudio({ initialTab = 'tryout' }: { initialTab?: AdminPilla
     setFormUsageScope(defaultScope);
     setFormPackageId(targetPackageId);
     setFormQuestionText('');
+    setFormQuestionImages([]);
     setFormOptions([
       { key: 'A', text: '', score: 5 },
       { key: 'B', text: '', score: 0 },
@@ -375,6 +381,7 @@ export function AdminStudio({ initialTab = 'tryout' }: { initialTab?: AdminPilla
     setFormUsageScope(q.usageScope || 'SEMUA');
     setFormPackageId(q.packageId ?? null);
     setFormQuestionText(q.questionText);
+    setFormQuestionImages(q.questionImages || []);
     const keys: OptionKey[] = ['A', 'B', 'C', 'D', 'E'];
     setFormOptions(
       keys.map((k, idx) => {
@@ -388,21 +395,76 @@ export function AdminStudio({ initialTab = 'tryout' }: { initialTab?: AdminPilla
     setQModalOpen(true);
   }
 
+  function readImageAsBase64(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Gagal membaca gambar'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function handleQuestionImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    const added: QuestionImage[] = [];
+    for (const f of files) {
+      if (f.size > 4 * 1024 * 1024) {
+        setQFormError(`Gambar "${f.name}" melebihi batas 4 MB.`);
+        continue;
+      }
+      const dataUrl = await readImageAsBase64(f);
+      if (dataUrl) added.push({ url: dataUrl, alt: f.name });
+    }
+    if (added.length > 0) {
+      setFormQuestionImages((prev) => [...prev, ...added]);
+    }
+    e.target.value = '';
+  }
+
+  async function handleOptionImageUpload(optIdx: number, e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 4 * 1024 * 1024) {
+      setQFormError(`Gambar "${file.name}" melebihi batas 4 MB.`);
+      e.target.value = '';
+      return;
+    }
+    const dataUrl = await readImageAsBase64(file);
+    if (dataUrl) {
+      setFormOptions((prev) =>
+        prev.map((o, i) =>
+          i === optIdx
+            ? { ...o, images: [...(o.images || []), { url: dataUrl, alt: `Pilihan ${o.key}` }] }
+            : o
+        )
+      );
+    }
+    e.target.value = '';
+  }
+
   async function saveManualQuestion(e: React.FormEvent) {
     e.preventDefault();
     setSavingQ(true);
     setQFormError(null);
 
+    if (formQuestionText.trim().length < 3 && formQuestionImages.length === 0) {
+      setQFormError('Isi teks pertanyaan minimal 3 karakter atau unggah minimal 1 gambar soal.');
+      setSavingQ(false);
+      return;
+    }
+
     const validOptions = formOptions
-      .filter((o) => o.text.trim().length > 0)
+      .filter((o) => o.text.trim().length > 0 || (o.images && o.images.length > 0))
       .map((o) => ({
-        ...o,
-        text: o.text.trim(),
+        key: o.key,
+        text: o.text.trim() || o.key,
         score: formCategory === 'TKP' ? Number(o.score) || 1 : o.key === formCorrect ? 5 : 0,
+        ...(o.images && o.images.length > 0 ? { images: o.images } : {}),
       }));
 
     if (validOptions.length < 2) {
-      setQFormError('Minimal harus mengisi 2 pilihan jawaban.');
+      setQFormError('Minimal harus mengisi 2 pilihan jawaban (teks atau gambar).');
       setSavingQ(false);
       return;
     }
@@ -413,7 +475,8 @@ export function AdminStudio({ initialTab = 'tryout' }: { initialTab?: AdminPilla
       difficulty: formDifficulty,
       usageScope: formUsageScope,
       packageId: formUsageScope === 'LATIHAN' ? null : formPackageId,
-      questionText: formQuestionText.trim(),
+      questionText: formQuestionText.trim() || 'Perhatikan gambar berikut!',
+      questionImages: formQuestionImages,
       options: validOptions,
       correctOption: formCategory === 'TKP' ? null : formCorrect,
       explanation: formExplanation.trim(),
@@ -460,6 +523,7 @@ export function AdminStudio({ initialTab = 'tryout' }: { initialTab?: AdminPilla
     const reader = new FileReader();
     reader.onload = () => {
       setImportText(String(reader.result || ''));
+      setImportFileMeta({ name: file.name, size: file.size });
       setPreviewList([]);
       setImportErrors([]);
       setImportSuccess(null);
@@ -524,6 +588,7 @@ export function AdminStudio({ initialTab = 'tryout' }: { initialTab?: AdminPilla
         setImportSuccess(`Berhasil mengimpor ${data.importedCount} soal ke ${destLabel}!`);
         setPreviewList([]);
         setImportText('');
+        setImportFileMeta(null);
         await Promise.all([fetchQuestions(), fetchPackages()]);
       }
     } finally {
@@ -802,7 +867,29 @@ export function AdminStudio({ initialTab = 'tryout' }: { initialTab?: AdminPilla
                         <p className="mt-1 text-[11px] text-ink-500">{q.subtopic}</p>
                       </td>
                       <td className="max-w-md py-3 px-2 align-top text-ink-900">
-                        <p className="line-clamp-2 leading-relaxed">{q.questionText}</p>
+                        <div className="flex items-start gap-2.5">
+                          {q.questionImages && q.questionImages[0] ? (
+                            <img
+                              src={q.questionImages[0].url}
+                              alt="Thumb"
+                              className="h-10 w-10 shrink-0 rounded border border-paper-300 bg-white object-contain p-0.5"
+                            />
+                          ) : null}
+                          <div className="min-w-0 flex-1">
+                            <p className="line-clamp-2 leading-relaxed">{q.questionText}</p>
+                            {(() => {
+                              const totalImgs =
+                                (q.questionImages?.length || 0) +
+                                q.options.reduce((acc, o) => acc + (o.images?.length || 0), 0);
+                              return totalImgs > 0 ? (
+                                <span className="mt-1 inline-flex items-center gap-1 rounded bg-paper-200 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink-700">
+                                  <ImagePlus className="h-3 w-3" />
+                                  {totalImgs} Gambar
+                                </span>
+                              ) : null;
+                            })()}
+                          </div>
+                        </div>
                       </td>
                       <td className="py-3 px-2 align-top font-mono">
                         <span className="font-semibold text-emerald-700">
@@ -881,7 +968,7 @@ export function AdminStudio({ initialTab = 'tryout' }: { initialTab?: AdminPilla
           {(
             [
               ['CSV', 'CSV Spreadsheet', '.csv (koma / titik koma)'],
-              ['JSON', 'JSON Array', '.json terstruktur'],
+              ['JSON', 'JSON / CAT BKN', '.json standar & gambar base64'],
               ['MOODLE_XML', 'Moodle XML', '.xml ekspor Moodle'],
               ['AIKEN', 'Aiken Format', '.txt plain-text Moodle'],
               ['GIFT', 'GIFT Format', '.gift bobot TKP/TWK'],
@@ -960,6 +1047,7 @@ export function AdminStudio({ initialTab = 'tryout' }: { initialTab?: AdminPilla
               type="button"
               onClick={() => {
                 setImportText(SAMPLE_TEMPLATES[importFormat].content);
+                setImportFileMeta(null);
                 setPreviewList([]);
                 setImportErrors([]);
               }}
@@ -978,13 +1066,42 @@ export function AdminStudio({ initialTab = 'tryout' }: { initialTab?: AdminPilla
           </div>
         </div>
 
-        <textarea
-          rows={9}
-          value={importText}
-          onChange={(e) => setImportText(e.target.value)}
-          placeholder={`Tempel isi file ${importFormat} di sini atau unggah file di atas...`}
-          className="mt-4 w-full rounded-md border border-paper-300 bg-paper-50 p-3.5 font-mono text-xs leading-relaxed text-ink-900 outline-none focus:border-ink-900 focus:bg-white"
-        />
+        {importText.length > 200000 ? (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-emerald-200 bg-emerald-50/70 p-4 text-xs text-emerald-950">
+            <div>
+              <p className="font-semibold">
+                File siap diproses: {importFileMeta?.name || `Data ${importFormat}`} (
+                {((importFileMeta?.size || importText.length) / (1024 * 1024)).toFixed(2)} MB)
+              </p>
+              <p className="mt-0.5 text-[11px] text-emerald-800">
+                Konten berukuran besar (misalnya berisi gambar base64) disembunyikan dari editor teks agar browser tetap ringan. Klik &quot;Pratinjau &amp; Validasi&quot; untuk memeriksa soal.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setImportText('');
+                setImportFileMeta(null);
+                setPreviewList([]);
+                setImportErrors([]);
+              }}
+              className="rounded border border-emerald-300 bg-white px-3 py-1.5 font-semibold text-emerald-900 hover:bg-emerald-100"
+            >
+              Ganti File
+            </button>
+          </div>
+        ) : (
+          <textarea
+            rows={9}
+            value={importText}
+            onChange={(e) => {
+              setImportText(e.target.value);
+              setImportFileMeta(null);
+            }}
+            placeholder={`Tempel isi file ${importFormat} di sini atau unggah file di atas...`}
+            className="mt-4 w-full rounded-md border border-paper-300 bg-paper-50 p-3.5 font-mono text-xs leading-relaxed text-ink-900 outline-none focus:border-ink-900 focus:bg-white"
+          />
+        )}
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <button
@@ -1052,9 +1169,33 @@ export function AdminStudio({ initialTab = 'tryout' }: { initialTab?: AdminPilla
                           {q.subtopic}
                         </span>
                       </td>
-                      <td className="p-2.5 text-ink-900">{q.questionText}</td>
+                      <td className="p-2.5 text-ink-900">
+                        <div className="flex items-start gap-2">
+                          {q.questionImages && q.questionImages[0] ? (
+                            <img
+                              src={q.questionImages[0].url}
+                              alt="Thumb"
+                              className="h-9 w-9 shrink-0 rounded border border-paper-300 bg-white object-contain p-0.5"
+                            />
+                          ) : null}
+                          <span>{q.questionText}</span>
+                        </div>
+                      </td>
                       <td className="p-2.5 font-mono text-[11px]">
-                        {q.options.length} opsi · Kunci {q.correctOption}
+                        <div>
+                          {q.options.length} opsi · Kunci {q.correctOption}
+                        </div>
+                        {(() => {
+                          const imgCount =
+                            (q.questionImages?.length || 0) +
+                            q.options.reduce((acc, o) => acc + (o.images?.length || 0), 0);
+                          return imgCount > 0 ? (
+                            <span className="mt-0.5 inline-flex items-center gap-1 rounded bg-paper-200 px-1.5 py-0.5 text-[10px] font-semibold text-ink-700">
+                              <ImagePlus className="h-3 w-3" />
+                              {imgCount} gambar
+                            </span>
+                          ) : null;
+                        })()}
                       </td>
                     </tr>
                   ))}
@@ -1817,14 +1958,54 @@ export function AdminStudio({ initialTab = 'tryout' }: { initialTab?: AdminPilla
               ) : null}
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-ink-700">Teks Pertanyaan</label>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-ink-700">Teks Pertanyaan</label>
+                  <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-paper-300 bg-paper-50 px-2.5 py-1 text-[11px] font-medium text-ink-800 hover:bg-paper-100">
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    Tambah Gambar Soal
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      onChange={handleQuestionImageUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
                 <textarea
-                  required
+                  required={formQuestionImages.length === 0}
                   rows={3}
                   value={formQuestionText}
                   onChange={(e) => setFormQuestionText(e.target.value)}
+                  placeholder="Tulis teks soal di sini (atau unggah gambar soal di kanan atas)..."
                   className="w-full rounded-md border border-paper-300 bg-paper-50 p-3 text-xs leading-relaxed outline-none focus:border-ink-900 focus:bg-white"
                 />
+                {formQuestionImages.length > 0 ? (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {formQuestionImages.map((img, i) => (
+                      <div
+                        key={i}
+                        className="relative rounded-md border border-paper-300 bg-white p-1.5"
+                      >
+                        <img
+                          src={img.url}
+                          alt={img.alt || `Gambar soal ${i + 1}`}
+                          className="h-20 w-auto max-w-[160px] object-contain"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFormQuestionImages((prev) => prev.filter((_, idxImg) => idxImg !== i))
+                          }
+                          className="absolute -right-1.5 -top-1.5 rounded-full bg-garuda-600 p-0.5 text-white hover:bg-garuda-700"
+                          title="Hapus gambar"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </div>
 
               <div className="space-y-2">
@@ -1835,50 +2016,101 @@ export function AdminStudio({ initialTab = 'tryout' }: { initialTab?: AdminPilla
                     : '(Pilih radio kunci jawaban benar)'}
                 </label>
                 {formOptions.map((opt, idx) => (
-                  <div key={opt.key} className="flex items-center gap-2">
-                    <span className="w-6 text-center font-mono text-xs font-bold text-ink-700">
-                      {opt.key}
-                    </span>
-                    <input
-                      type="text"
-                      value={opt.text}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setFormOptions((prev) =>
-                          prev.map((o, i) => (i === idx ? { ...o, text: val } : o))
-                        );
-                      }}
-                      placeholder={`Teks pilihan ${opt.key}`}
-                      className="flex-1 rounded-md border border-paper-300 bg-paper-50 px-3 py-1.5 text-xs outline-none focus:border-ink-900 focus:bg-white"
-                    />
-                    {formCategory === 'TKP' ? (
-                      <select
-                        value={opt.score}
+                  <div key={opt.key} className="space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      <span className="w-6 text-center font-mono text-xs font-bold text-ink-700">
+                        {opt.key}
+                      </span>
+                      <input
+                        type="text"
+                        value={opt.text}
                         onChange={(e) => {
-                          const sc = Number(e.target.value);
+                          const val = e.target.value;
                           setFormOptions((prev) =>
-                            prev.map((o, i) => (i === idx ? { ...o, score: sc } : o))
+                            prev.map((o, i) => (i === idx ? { ...o, text: val } : o))
                           );
                         }}
-                        className="w-20 rounded-md border border-paper-300 bg-white px-2 py-1.5 font-mono text-xs font-semibold"
+                        placeholder={`Teks pilihan ${opt.key} (opsional jika pakai gambar)`}
+                        className="flex-1 rounded-md border border-paper-300 bg-paper-50 px-3 py-1.5 text-xs outline-none focus:border-ink-900 focus:bg-white"
+                      />
+                      <label
+                        className="inline-flex cursor-pointer items-center justify-center rounded-md border border-paper-300 bg-paper-50 p-1.5 text-ink-700 hover:bg-paper-100"
+                        title={`Unggah gambar pilihan ${opt.key}`}
                       >
-                        {[5, 4, 3, 2, 1].map((n) => (
-                          <option key={n} value={n}>
-                            {n} pt
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <label className="flex w-20 cursor-pointer items-center justify-center gap-1 rounded border border-paper-200 py-1.5 text-[11px]">
+                        <ImagePlus className="h-3.5 w-3.5" />
                         <input
-                          type="radio"
-                          name="correctOption"
-                          checked={formCorrect === opt.key}
-                          onChange={() => setFormCorrect(opt.key)}
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handleOptionImageUpload(idx, e)}
+                          className="hidden"
                         />
-                        Benar
                       </label>
-                    )}
+                      {formCategory === 'TKP' ? (
+                        <select
+                          value={opt.score}
+                          onChange={(e) => {
+                            const sc = Number(e.target.value);
+                            setFormOptions((prev) =>
+                              prev.map((o, i) => (i === idx ? { ...o, score: sc } : o))
+                            );
+                          }}
+                          className="w-20 rounded-md border border-paper-300 bg-white px-2 py-1.5 font-mono text-xs font-semibold"
+                        >
+                          {[5, 4, 3, 2, 1].map((n) => (
+                            <option key={n} value={n}>
+                              {n} pt
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <label className="flex w-20 cursor-pointer items-center justify-center gap-1 rounded border border-paper-200 py-1.5 text-[11px]">
+                          <input
+                            type="radio"
+                            name="correctOption"
+                            checked={formCorrect === opt.key}
+                            onChange={() => setFormCorrect(opt.key)}
+                          />
+                          Benar
+                        </label>
+                      )}
+                    </div>
+                    {opt.images && opt.images.length > 0 ? (
+                      <div className="flex flex-wrap gap-2 pl-8">
+                        {opt.images.map((img, imgIdx) => (
+                          <div
+                            key={imgIdx}
+                            className="relative rounded border border-paper-300 bg-white p-1"
+                          >
+                            <img
+                              src={img.url}
+                              alt={img.alt || `Pilihan ${opt.key}`}
+                              className="h-14 w-auto max-w-[120px] object-contain"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFormOptions((prev) =>
+                                  prev.map((o, i) =>
+                                    i === idx
+                                      ? {
+                                          ...o,
+                                          images: (o.images || []).filter(
+                                            (_, j) => j !== imgIdx
+                                          ),
+                                        }
+                                      : o
+                                  )
+                                )
+                              }
+                              className="absolute -right-1.5 -top-1.5 rounded-full bg-garuda-600 p-0.5 text-white hover:bg-garuda-700"
+                              title="Hapus gambar opsi"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
                   </div>
                 ))}
               </div>

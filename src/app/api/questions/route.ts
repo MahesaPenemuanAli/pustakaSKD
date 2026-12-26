@@ -5,23 +5,39 @@ import { questions } from '@/db/schema';
 import { and, count, desc, eq, ilike, inArray, or } from 'drizzle-orm';
 import { requireAdmin } from '@/lib/auth';
 
-const optionSchema = z.object({
-  key: z.enum(['A', 'B', 'C', 'D', 'E']),
-  text: z.string().min(1, 'Teks opsi wajib diisi'),
-  score: z.number().int().min(0).max(5),
+const imageSchema = z.object({
+  url: z.string().min(5, 'URL atau data gambar tidak valid'),
+  alt: z.string().optional(),
 });
 
-const questionSchema = z.object({
-  category: z.enum(['TWK', 'TIU', 'TKP']),
-  subtopic: z.string().min(1).max(100).default('Umum'),
-  difficulty: z.enum(['MUDAH', 'SEDANG', 'SULIT']).default('SEDANG'),
-  usageScope: z.enum(['TRYOUT', 'LATIHAN', 'SEMUA']).default('SEMUA'),
-  packageId: z.number().int().positive().nullable().optional(),
-  questionText: z.string().min(5, 'Teks soal minimal 5 karakter'),
-  options: z.array(optionSchema).min(2, 'Minimal 2 opsi jawaban').max(5),
-  correctOption: z.enum(['A', 'B', 'C', 'D', 'E']).nullable().optional(),
-  explanation: z.string().optional().default(''),
-});
+const optionSchema = z
+  .object({
+    key: z.enum(['A', 'B', 'C', 'D', 'E']),
+    text: z.string().optional().default(''),
+    score: z.number().int().min(0).max(5),
+    images: z.array(imageSchema).optional().default([]),
+  })
+  .refine((opt) => opt.text.trim().length > 0 || (opt.images && opt.images.length > 0), {
+    message: 'Setiap opsi wajib memiliki teks atau gambar',
+  });
+
+const questionSchema = z
+  .object({
+    category: z.enum(['TWK', 'TIU', 'TKP']),
+    subtopic: z.string().min(1).max(100).default('Umum'),
+    difficulty: z.enum(['MUDAH', 'SEDANG', 'SULIT']).default('SEDANG'),
+    usageScope: z.enum(['TRYOUT', 'LATIHAN', 'SEMUA']).default('SEMUA'),
+    packageId: z.number().int().positive().nullable().optional(),
+    questionText: z.string().optional().default(''),
+    questionImages: z.array(imageSchema).optional().default([]),
+    options: z.array(optionSchema).min(2, 'Minimal 2 opsi jawaban').max(5),
+    correctOption: z.enum(['A', 'B', 'C', 'D', 'E']).nullable().optional(),
+    explanation: z.string().optional().default(''),
+  })
+  .refine(
+    (q) => q.questionText.trim().length >= 3 || (q.questionImages && q.questionImages.length > 0),
+    { message: 'Isi teks soal minimal 3 karakter atau unggah minimal 1 gambar soal' }
+  );
 
 export async function GET(req: Request) {
   try {
@@ -132,13 +148,15 @@ export async function POST(req: Request) {
 
     const data = parsed.data;
     const normalizedOptions = data.options.map((opt) => ({
-      ...opt,
+      key: opt.key,
+      text: opt.text.trim() || opt.key,
       score:
         data.category === 'TKP'
           ? opt.score
           : data.correctOption === opt.key
             ? 5
             : 0,
+      ...(opt.images && opt.images.length > 0 ? { images: opt.images } : {}),
     }));
 
     const bestOption =
@@ -154,7 +172,8 @@ export async function POST(req: Request) {
         difficulty: data.difficulty,
         usageScope: data.usageScope,
         packageId: data.packageId ?? null,
-        questionText: data.questionText.trim(),
+        questionText: data.questionText.trim() || 'Perhatikan gambar berikut!',
+        questionImages: data.questionImages || [],
         options: normalizedOptions,
         correctOption: bestOption,
         explanation: data.explanation.trim(),

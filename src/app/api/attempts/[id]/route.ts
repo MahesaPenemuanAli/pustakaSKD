@@ -79,9 +79,11 @@ export async function GET(
         subtopic: q.subtopic,
         difficulty: q.difficulty,
         questionText: q.questionText,
+        questionImages: q.questionImages || [],
         options: q.options.map((opt) => ({
           key: opt.key,
           text: opt.text,
+          ...(opt.images && opt.images.length > 0 ? { images: opt.images } : {}),
           ...(showSolutions ? { score: opt.score } : {}),
         })),
         ...(showSolutions
@@ -157,7 +159,7 @@ export async function PATCH(
 
     return NextResponse.json({ attempt: updated });
   } catch (err) {
-    if (err instanceof Error && err.message === 'UNAUTHORIZED') {
+    if (err instanceof Error && (err.message === 'UNAUTHORIZED')) {
       return NextResponse.json({ error: 'Silakan login terlebih dahulu.' }, { status: 401 });
     }
     return NextResponse.json({ error: 'Gagal menyimpan progres jawaban.' }, { status: 500 });

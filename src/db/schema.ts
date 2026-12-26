@@ -14,10 +14,16 @@ export type QuestionDifficulty = 'MUDAH' | 'SEDANG' | 'SULIT';
 export type QuestionUsageScope = 'TRYOUT' | 'LATIHAN' | 'SEMUA';
 export type OptionKey = 'A' | 'B' | 'C' | 'D' | 'E';
 
+export interface QuestionImage {
+  url: string; // Mendukung data:image/...;base64,... atau URL gambar eksternal/lokal
+  alt?: string;
+}
+
 export interface QuestionOption {
   key: OptionKey;
   text: string;
   score: number; // TWK/TIU: 5 for correct, 0 for wrong. TKP: 1..5
+  images?: QuestionImage[];
 }
 
 export const users = pgTable('users', {
@@ -55,6 +61,7 @@ export const questions = pgTable('questions', {
   usageScope: text('usage_scope').$type<QuestionUsageScope>().notNull().default('SEMUA'),
   packageId: integer('package_id').references(() => practicePackages.id, { onDelete: 'set null' }),
   questionText: text('question_text').notNull(),
+  questionImages: jsonb('question_images').$type<QuestionImage[]>().notNull().default([]),
   options: jsonb('options').$type<QuestionOption[]>().notNull(),
   correctOption: text('correct_option').$type<OptionKey | null>(),
   explanation: text('explanation').notNull().default(''),
