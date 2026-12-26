@@ -11,6 +11,24 @@ const patchSchema = z.object({
   flaggedIds: z.array(z.number().int()).optional(),
 });
 
+function mergeAnswersRespectingLock(
+  existing: Record<string, OptionKey>,
+  incoming: Record<string, OptionKey>,
+  mode: 'TRYOUT_SKD' | 'LATIHAN'
+): Record<string, OptionKey> {
+  if (mode === 'TRYOUT_SKD') {
+    return { ...existing, ...incoming };
+  }
+  // Mode LATIHAN: jawaban yang sudah diklik/disimpan tidak dapat diubah lagi
+  const merged: Record<string, OptionKey> = { ...existing };
+  for (const [qId, opt] of Object.entries(incoming)) {
+    if (!merged[qId]) {
+      merged[qId] = opt;
+    }
+  }
+  return merged;
+}
+
 export async function GET(
   _req: Request,
   { params }: { params: { id: string } }
@@ -123,7 +141,7 @@ export async function PATCH(
     }
 
     const nextAnswers: Record<string, OptionKey> = parsed.data.answers
-      ? { ...attempt.answers, ...parsed.data.answers }
+      ? mergeAnswersRespectingLock(attempt.answers || {}, parsed.data.answers, attempt.mode)
       : attempt.answers;
 
     const nextFlagged = parsed.data.flaggedIds ?? attempt.flaggedIds;
@@ -167,11 +185,11 @@ export async function POST(
       return NextResponse.json({ attempt });
     }
 
-    let finalAnswers = attempt.answers;
+    let finalAnswers = attempt.answers || {};
     try {
       const body = await req.json();
       if (body?.answers && typeof body.answers === 'object') {
-        finalAnswers = { ...attempt.answers, ...body.answers };
+        finalAnswers = mergeAnswersRespectingLock(finalAnswers, body.answers, attempt.mode);
       }
     } catch {
       // Optional body

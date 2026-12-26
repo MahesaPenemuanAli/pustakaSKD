@@ -12,6 +12,7 @@ const serif = Newsreader({
   subsets: ['latin'],
   variable: '--font-serif',
   display: 'swap',
+  adjustFontFallback: false,
 });
 
 const mono = JetBrains_Mono({

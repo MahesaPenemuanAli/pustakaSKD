@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { db } from '@/db';
 import { practicePackages } from '@/db/schema';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { getCurrentUser } from '@/lib/auth';
 import { Navbar } from '@/components/Navbar';
 import { StartExamButton } from '@/components/StartExamButton';
@@ -17,7 +17,7 @@ export default async function LatihanPage() {
   const packages = await db
     .select()
     .from(practicePackages)
-    .where(eq(practicePackages.isActive, true))
+    .where(and(eq(practicePackages.isActive, true), eq(practicePackages.type, 'LATIHAN')))
     .orderBy(desc(practicePackages.createdAt));
 
   return (

@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { db } from '@/db';
 import { examAttempts, materialProgress, materials, practicePackages, questions } from '@/db/schema';
-import { count, desc, eq } from 'drizzle-orm';
+import { and, asc, count, desc, eq } from 'drizzle-orm';
 import { getCurrentUser } from '@/lib/auth';
 import { Navbar } from '@/components/Navbar';
 import { StartExamButton } from '@/components/StartExamButton';
@@ -20,6 +20,7 @@ export default async function DashboardPage() {
 
   const [
     attempts,
+    tryoutPackages,
     packages,
     [{ value: totalMaterials }],
     [{ value: completedMaterials }],
@@ -36,7 +37,12 @@ export default async function DashboardPage() {
     db
       .select()
       .from(practicePackages)
-      .where(eq(practicePackages.isActive, true))
+      .where(and(eq(practicePackages.isActive, true), eq(practicePackages.type, 'TRYOUT_SKD')))
+      .orderBy(asc(practicePackages.id)),
+    db
+      .select()
+      .from(practicePackages)
+      .where(and(eq(practicePackages.isActive, true), eq(practicePackages.type, 'LATIHAN')))
       .orderBy(desc(practicePackages.createdAt))
       .limit(4),
     db.select({ value: count() }).from(materials).where(eq(materials.isPublished, true)),
@@ -46,6 +52,7 @@ export default async function DashboardPage() {
     db.select({ value: count() }).from(questions).where(eq(questions.category, 'TKP')),
   ]);
 
+  const firstTryoutPkg = tryoutPackages[0] || null;
   const activeAttempt = attempts.find((a) => a.status === 'IN_PROGRESS');
   const completedTryouts = attempts.filter((a) => a.status === 'COMPLETED' && a.mode === 'TRYOUT_SKD');
   const bestTryout = completedTryouts.reduce<typeof completedTryouts[0] | null>(
@@ -138,7 +145,9 @@ export default async function DashboardPage() {
                 <span className="inline-flex items-center gap-1.5 rounded border border-garuda-200 bg-garuda-50 px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-garuda-700">
                   Simulasi Resmi CAT BKN
                 </span>
-                <span className="font-mono text-xs text-ink-500">Standar PermenPAN-RB</span>
+                <span className="font-mono text-xs text-ink-500">
+                  {tryoutPackages.length} Paket Tersedia
+                </span>
               </div>
 
               <h2 className="mt-4 font-serif text-2xl font-medium text-ink-950">
@@ -172,7 +181,21 @@ export default async function DashboardPage() {
                 <Clock className="h-4 w-4 text-ink-400" />
                 <span>Durasi 100 menit · Skor maks 550</span>
               </div>
-              <StartExamButton mode="TRYOUT_SKD" label="Mulai Tryout SKD 110" />
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Link
+                  href="/tryout"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-ink-900 bg-white px-4 py-2.5 text-sm font-semibold text-ink-950 transition-colors hover:bg-ink-900 hover:text-white"
+                >
+                  Pilih Paket ({tryoutPackages.length})
+                </Link>
+                {firstTryoutPkg ? (
+                  <StartExamButton
+                    mode="TRYOUT_SKD"
+                    packageId={firstTryoutPkg.id}
+                    label="Mulai Paket 1"
+                  />
+                ) : null}
+              </div>
             </div>
           </section>
 

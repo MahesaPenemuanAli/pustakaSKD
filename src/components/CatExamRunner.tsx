@@ -11,6 +11,7 @@ import {
   Flag,
   HelpCircle,
   Loader2,
+  Lock,
   Send,
   XCircle,
 } from 'lucide-react';
@@ -173,22 +174,37 @@ export function CatExamRunner({ attemptId }: { attemptId: number }) {
     (key: OptionKey) => {
       if (!currentQuestion || attempt?.status !== 'IN_PROGRESS') return;
       const qId = String(currentQuestion.id);
+
+      // Pada mode LATIHAN, jawaban yang sudah diklik langsung terkunci dan tidak dapat diubah lagi
+      if (attempt.mode === 'LATIHAN' && answers[qId]) {
+        return;
+      }
+
       const nextAnswers = { ...answers, [qId]: key };
+      const nextFlagged =
+        attempt.mode === 'LATIHAN'
+          ? flagged.filter((f) => f !== currentQuestion.id)
+          : flagged;
+
       setAnswers(nextAnswers);
-      persistProgress(nextAnswers, flagged);
+      if (attempt.mode === 'LATIHAN' && flagged.includes(currentQuestion.id)) {
+        setFlagged(nextFlagged);
+      }
+      persistProgress(nextAnswers, nextFlagged);
     },
-    [answers, attempt?.status, currentQuestion, flagged, persistProgress]
+    [answers, attempt?.mode, attempt?.status, currentQuestion, flagged, persistProgress]
   );
 
   const handleToggleFlag = useCallback(() => {
     if (!currentQuestion || attempt?.status !== 'IN_PROGRESS') return;
+    if (attempt.mode === 'LATIHAN' && answers[String(currentQuestion.id)]) return;
     const id = currentQuestion.id;
     const nextFlagged = flagged.includes(id)
       ? flagged.filter((f) => f !== id)
       : [...flagged, id];
     setFlagged(nextFlagged);
     persistProgress(answers, nextFlagged);
-  }, [answers, attempt?.status, currentQuestion, flagged, persistProgress]);
+  }, [answers, attempt?.mode, attempt?.status, currentQuestion, flagged, persistProgress]);
 
   // Keyboard shortcuts (A-E, Left/Right, R)
   useEffect(() => {
@@ -487,6 +503,7 @@ export function CatExamRunner({ attemptId }: { attemptId: number }) {
   const isCriticalTime = remainingSeconds <= 180;
   const currentSelected = currentQuestion ? answers[String(currentQuestion.id)] : undefined;
   const isCurrentFlagged = currentQuestion ? flagged.includes(currentQuestion.id) : false;
+  const isAnswerLocked = attempt.mode === 'LATIHAN' && Boolean(currentSelected);
 
   return (
     <div className="min-h-screen bg-paper-100">
@@ -495,7 +512,7 @@ export function CatExamRunner({ attemptId }: { attemptId: number }) {
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-3">
             <span className="rounded bg-ink-950 px-2 py-0.5 font-mono text-xs font-semibold text-white">
-              CAT
+              {attempt.mode === 'TRYOUT_SKD' ? 'CAT' : 'LATIHAN'}
             </span>
             <h1 className="truncate text-sm font-semibold text-ink-950 max-w-[200px] sm:max-w-md">
               {attempt.title}
@@ -550,18 +567,25 @@ export function CatExamRunner({ attemptId }: { attemptId: number }) {
                   <span className="text-ink-500">{currentQuestion.subtopic}</span>
                 </div>
 
-                <button
-                  onClick={handleToggleFlag}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-medium transition-colors',
-                    isCurrentFlagged
-                      ? 'border-ochre-200 bg-ochre-50 text-ochre-800'
-                      : 'border-paper-300 bg-white text-ink-600 hover:bg-paper-50'
-                  )}
-                >
-                  <Flag className="h-3.5 w-3.5" />
-                  {isCurrentFlagged ? 'Ditandai Ragu-Ragu' : 'Tandai Ragu-Ragu (R)'}
-                </button>
+                {isAnswerLocked ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-paper-300 bg-paper-100 px-3 py-1 font-mono text-[11px] font-semibold text-ink-700">
+                    <Lock className="h-3.5 w-3.5 text-ink-600" />
+                    Jawaban Terkunci
+                  </span>
+                ) : (
+                  <button
+                    onClick={handleToggleFlag}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-medium transition-colors',
+                      isCurrentFlagged
+                        ? 'border-ochre-200 bg-ochre-50 text-ochre-800'
+                        : 'border-paper-300 bg-white text-ink-600 hover:bg-paper-50'
+                    )}
+                  >
+                    <Flag className="h-3.5 w-3.5" />
+                    {isCurrentFlagged ? 'Ditandai Ragu-Ragu' : 'Tandai Ragu-Ragu (R)'}
+                  </button>
+                )}
               </div>
 
               <div className="mt-6 text-[16px] leading-[1.75] text-ink-950 whitespace-pre-line">
@@ -575,12 +599,15 @@ export function CatExamRunner({ attemptId }: { attemptId: number }) {
                     <button
                       key={opt.key}
                       type="button"
+                      disabled={isAnswerLocked}
                       onClick={() => handleSelectOption(opt.key)}
                       className={cn(
                         'flex w-full items-start gap-3.5 rounded-md border p-4 text-left transition-colors',
                         selected
                           ? 'border-ink-950 bg-paper-100 ring-1 ring-ink-950'
-                          : 'border-paper-300 bg-white hover:border-ink-400 hover:bg-paper-50'
+                          : isAnswerLocked
+                            ? 'cursor-not-allowed border-paper-200 bg-paper-50/50 opacity-60'
+                            : 'border-paper-300 bg-white hover:border-ink-400 hover:bg-paper-50'
                       )}
                     >
                       <span
@@ -630,7 +657,7 @@ export function CatExamRunner({ attemptId }: { attemptId: number }) {
                   onClick={() => setCurrentIndex((i) => Math.min(questions.length - 1, i + 1))}
                   className="inline-flex items-center gap-1.5 rounded-md bg-ink-950 px-4 py-2 text-xs font-semibold text-white hover:bg-ink-700 disabled:opacity-40"
                 >
-                  Simpan &amp; Lanjutkan
+                  {isAnswerLocked ? 'Soal Berikutnya' : 'Simpan & Lanjutkan'}
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
@@ -682,9 +709,7 @@ export function CatExamRunner({ attemptId }: { attemptId: number }) {
                     onClick={() => setCurrentIndex(idx)}
                     className={cn(
                       'flex h-9 items-center justify-center rounded font-mono text-xs font-semibold tabular-nums transition-colors',
-                      isCurrent
-                        ? 'ring-2 ring-ink-950 ring-offset-1'
-                        : '',
+                      isCurrent ? 'ring-2 ring-ink-950 ring-offset-1' : '',
                       isFlg
                         ? 'border border-ochre-200 bg-ochre-100 text-ochre-800'
                         : isAns
@@ -702,7 +727,7 @@ export function CatExamRunner({ attemptId }: { attemptId: number }) {
             <div className="mt-4 grid grid-cols-3 gap-2 border-t border-paper-200 pt-3 text-[11px] text-ink-600">
               <div className="flex items-center gap-1.5">
                 <span className="h-3 w-3 rounded bg-emerald-700" />
-                <span>Terjawab</span>
+                <span>{attempt.mode === 'LATIHAN' ? 'Terkunci' : 'Terjawab'}</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="h-3 w-3 rounded border border-ochre-200 bg-ochre-100" />
@@ -716,7 +741,11 @@ export function CatExamRunner({ attemptId }: { attemptId: number }) {
 
             <div className="mt-4 flex items-center gap-1.5 rounded bg-paper-50 px-3 py-2 text-[11px] text-ink-500">
               <HelpCircle className="h-3.5 w-3.5 shrink-0" />
-              <span>Pintasan: A–E pilih, ←/→ pindah, R ragu-ragu</span>
+              <span>
+                {attempt.mode === 'LATIHAN'
+                  ? 'Mode Latihan: jawaban otomatis terkunci setelah dipilih.'
+                  : 'Pintasan: A–E pilih, ←/→ pindah, R ragu-ragu'}
+              </span>
             </div>
           </div>
         </aside>

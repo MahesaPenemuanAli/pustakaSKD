@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/db';
 import { questions } from '@/db/schema';
-import { and, count, desc, eq, ilike, or } from 'drizzle-orm';
+import { and, count, desc, eq, ilike, inArray, or } from 'drizzle-orm';
 import { requireAdmin } from '@/lib/auth';
 
 const optionSchema = z.object({
@@ -15,6 +15,8 @@ const questionSchema = z.object({
   category: z.enum(['TWK', 'TIU', 'TKP']),
   subtopic: z.string().min(1).max(100).default('Umum'),
   difficulty: z.enum(['MUDAH', 'SEDANG', 'SULIT']).default('SEDANG'),
+  usageScope: z.enum(['TRYOUT', 'LATIHAN', 'SEMUA']).default('SEMUA'),
+  packageId: z.number().int().positive().nullable().optional(),
   questionText: z.string().min(5, 'Teks soal minimal 5 karakter'),
   options: z.array(optionSchema).min(2, 'Minimal 2 opsi jawaban').max(5),
   correctOption: z.enum(['A', 'B', 'C', 'D', 'E']).nullable().optional(),
@@ -26,11 +28,22 @@ export async function GET(req: Request) {
     await requireAdmin();
     const { searchParams } = new URL(req.url);
     const category = searchParams.get('category');
+    const scope = searchParams.get('scope'); // 'TRYOUT' | 'LATIHAN' | ''
+    const packageIdParam = searchParams.get('packageId');
+    const packageId = packageIdParam ? Number(packageIdParam) : null;
     const search = searchParams.get('q')?.trim();
     const page = Math.max(1, Number(searchParams.get('page') || 1));
     const pageSize = Math.min(100, Math.max(10, Number(searchParams.get('pageSize') || 25)));
 
     const filters = [];
+    if (packageId) {
+      filters.push(eq(questions.packageId, packageId));
+    } else if (scope === 'TRYOUT') {
+      filters.push(inArray(questions.usageScope, ['TRYOUT', 'SEMUA']));
+    } else if (scope === 'LATIHAN') {
+      filters.push(inArray(questions.usageScope, ['LATIHAN', 'SEMUA']));
+    }
+
     if (category && ['TWK', 'TIU', 'TKP'].includes(category)) {
       filters.push(eq(questions.category, category as 'TWK' | 'TIU' | 'TKP'));
     }
@@ -45,36 +58,59 @@ export async function GET(req: Request) {
 
     const whereClause = filters.length > 0 ? and(...filters) : undefined;
 
-    const items = await db
-      .select()
-      .from(questions)
-      .where(whereClause)
-      .orderBy(desc(questions.id))
-      .limit(pageSize)
-      .offset((page - 1) * pageSize);
+    const baseScopeCond = packageId
+      ? eq(questions.packageId, packageId)
+      : scope === 'TRYOUT'
+        ? inArray(questions.usageScope, ['TRYOUT', 'SEMUA'])
+        : scope === 'LATIHAN'
+          ? inArray(questions.usageScope, ['LATIHAN', 'SEMUA'])
+          : undefined;
 
-    const [{ value: total }] = await db
-      .select({ value: count() })
-      .from(questions)
-      .where(whereClause);
-
-    const [{ value: twkCount }] = await db
-      .select({ value: count() })
-      .from(questions)
-      .where(eq(questions.category, 'TWK'));
-    const [{ value: tiuCount }] = await db
-      .select({ value: count() })
-      .from(questions)
-      .where(eq(questions.category, 'TIU'));
-    const [{ value: tkpCount }] = await db
-      .select({ value: count() })
-      .from(questions)
-      .where(eq(questions.category, 'TKP'));
+    const [
+      items,
+      [{ value: total }],
+      [{ value: twkCount }],
+      [{ value: tiuCount }],
+      [{ value: tkpCount }],
+      [{ value: latihanTotal }],
+    ] = await Promise.all([
+      db
+        .select()
+        .from(questions)
+        .where(whereClause)
+        .orderBy(desc(questions.id))
+        .limit(pageSize)
+        .offset((page - 1) * pageSize),
+      db.select({ value: count() }).from(questions).where(whereClause),
+      db
+        .select({ value: count() })
+        .from(questions)
+        .where(
+          baseScopeCond ? and(eq(questions.category, 'TWK'), baseScopeCond) : eq(questions.category, 'TWK')
+        ),
+      db
+        .select({ value: count() })
+        .from(questions)
+        .where(
+          baseScopeCond ? and(eq(questions.category, 'TIU'), baseScopeCond) : eq(questions.category, 'TIU')
+        ),
+      db
+        .select({ value: count() })
+        .from(questions)
+        .where(
+          baseScopeCond ? and(eq(questions.category, 'TKP'), baseScopeCond) : eq(questions.category, 'TKP')
+        ),
+      db
+        .select({ value: count() })
+        .from(questions)
+        .where(inArray(questions.usageScope, ['LATIHAN', 'SEMUA'])),
+    ]);
 
     return NextResponse.json({
       questions: items,
       pagination: { page, pageSize, total, totalPages: Math.ceil(total / pageSize) },
       stats: { TWK: twkCount, TIU: tiuCount, TKP: tkpCount, total: twkCount + tiuCount + tkpCount },
+      latihanTotal,
     });
   } catch (err) {
     if (err instanceof Error && (err.message === 'UNAUTHORIZED' || err.message === 'FORBIDDEN')) {
@@ -116,6 +152,8 @@ export async function POST(req: Request) {
         category: data.category,
         subtopic: data.subtopic.trim(),
         difficulty: data.difficulty,
+        usageScope: data.usageScope,
+        packageId: data.packageId ?? null,
         questionText: data.questionText.trim(),
         options: normalizedOptions,
         correctOption: bestOption,

@@ -9,6 +9,8 @@ const updateSchema = z.object({
   category: z.enum(['TWK', 'TIU', 'TKP']).optional(),
   subtopic: z.string().min(1).max(100).optional(),
   difficulty: z.enum(['MUDAH', 'SEDANG', 'SULIT']).optional(),
+  usageScope: z.enum(['TRYOUT', 'LATIHAN', 'SEMUA']).optional(),
+  packageId: z.number().int().positive().nullable().optional(),
   questionText: z.string().min(5).optional(),
   options: z
     .array(

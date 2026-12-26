@@ -9,6 +9,8 @@ const importSchema = z.object({
   format: z.enum(['CSV', 'JSON', 'MOODLE_XML', 'AIKEN', 'GIFT']),
   content: z.string().min(5, 'Konten file tidak boleh kosong'),
   defaultCategory: z.enum(['TWK', 'TIU', 'TKP']).optional().default('TWK'),
+  usageScope: z.enum(['TRYOUT', 'LATIHAN', 'SEMUA']).optional().default('SEMUA'),
+  packageId: z.number().int().positive().nullable().optional(),
   dryRun: z.boolean().optional().default(true),
 });
 
@@ -21,7 +23,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
     }
 
-    const { format, content, defaultCategory, dryRun } = parsed.data;
+    const { format, content, defaultCategory, usageScope, packageId, dryRun } = parsed.data;
     const result = parseQuestionsByFormat(format as ImportFormat, content, defaultCategory);
 
     if (dryRun) {
@@ -46,6 +48,8 @@ export async function POST(req: Request) {
           category: q.category,
           subtopic: q.subtopic,
           difficulty: q.difficulty,
+          usageScope,
+          packageId: packageId ?? null,
           questionText: q.questionText,
           options: q.options,
           correctOption: q.correctOption,

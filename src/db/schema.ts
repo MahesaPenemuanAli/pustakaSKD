@@ -11,6 +11,7 @@ import {
 
 export type QuestionCategory = 'TWK' | 'TIU' | 'TKP';
 export type QuestionDifficulty = 'MUDAH' | 'SEDANG' | 'SULIT';
+export type QuestionUsageScope = 'TRYOUT' | 'LATIHAN' | 'SEMUA';
 export type OptionKey = 'A' | 'B' | 'C' | 'D' | 'E';
 
 export interface QuestionOption {
@@ -28,20 +29,6 @@ export const users = pgTable('users', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
-export const questions = pgTable('questions', {
-  id: serial('id').primaryKey(),
-  category: text('category').$type<QuestionCategory>().notNull(),
-  subtopic: text('subtopic').notNull().default('Umum'),
-  difficulty: text('difficulty').$type<QuestionDifficulty>().notNull().default('SEDANG'),
-  questionText: text('question_text').notNull(),
-  options: jsonb('options').$type<QuestionOption[]>().notNull(),
-  correctOption: text('correct_option').$type<OptionKey | null>(),
-  explanation: text('explanation').notNull().default(''),
-  sourceFormat: text('source_format').notNull().default('MANUAL'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
-
 export const practicePackages = pgTable('practice_packages', {
   id: serial('id').primaryKey(),
   title: text('title').notNull(),
@@ -56,6 +43,22 @@ export const practicePackages = pgTable('practice_packages', {
   passingScore: integer('passing_score'),
   isActive: boolean('is_active').notNull().default(true),
   createdById: integer('created_by_id').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const questions = pgTable('questions', {
+  id: serial('id').primaryKey(),
+  category: text('category').$type<QuestionCategory>().notNull(),
+  subtopic: text('subtopic').notNull().default('Umum'),
+  difficulty: text('difficulty').$type<QuestionDifficulty>().notNull().default('SEDANG'),
+  usageScope: text('usage_scope').$type<QuestionUsageScope>().notNull().default('SEMUA'),
+  packageId: integer('package_id').references(() => practicePackages.id, { onDelete: 'set null' }),
+  questionText: text('question_text').notNull(),
+  options: jsonb('options').$type<QuestionOption[]>().notNull(),
+  correctOption: text('correct_option').$type<OptionKey | null>(),
+  explanation: text('explanation').notNull().default(''),
+  sourceFormat: text('source_format').notNull().default('MANUAL'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

@@ -3,7 +3,7 @@ import { users, questions, practicePackages, materials } from './schema';
 import { SEED_QUESTIONS } from './seed-questions';
 import { SEED_MATERIALS } from './seed-materials';
 import bcrypt from 'bcryptjs';
-import { count, eq } from 'drizzle-orm';
+import { and, count, eq, inArray, isNull } from 'drizzle-orm';
 
 async function seed() {
   console.log('[Seed] Memulai inisialisasi database PustakaSKD...');
@@ -39,7 +39,36 @@ async function seed() {
     console.log('[Seed] Akun Peserta dibuat: peserta@pustakaskd.local / peserta123');
   }
 
-  // 2. Seed 110 Questions (30 TWK, 35 TIU, 45 TKP) if empty
+  // 2. Ensure default Tryout SKD Paket 1 exists (idempotent for upgrades too!)
+  let [tryoutPkg1] = await db
+    .select()
+    .from(practicePackages)
+    .where(eq(practicePackages.type, 'TRYOUT_SKD'))
+    .limit(1);
+
+  if (!tryoutPkg1) {
+    [tryoutPkg1] = await db
+      .insert(practicePackages)
+      .values({
+        title: 'Tryout SKD Paket 1 — Simulasi Standar BKN',
+        description:
+          'Paket simulasi penuh pertama berisi 110 soal SKD (30 TWK, 35 TIU, 45 TKP) dengan durasi 100 menit sesuai aturan resmi CAT BKN.',
+        type: 'TRYOUT_SKD',
+        category: 'CAMPURAN',
+        subtopic: null,
+        questionCount: 110,
+        durationMinutes: 100,
+        shuffleQuestions: true,
+        showInstantExplanation: false,
+        passingScore: 311,
+        isActive: true,
+        createdById: adminUser.id,
+      })
+      .returning();
+    console.log('[Seed] Paket Tryout SKD Paket 1 dibuat.');
+  }
+
+  // 3. Seed 110 Questions (30 TWK, 35 TIU, 45 TKP) linked to Tryout Paket 1 if empty
   const [{ value: questionCount }] = await db.select({ value: count() }).from(questions);
   if (questionCount === 0) {
     await db.insert(questions).values(
@@ -47,6 +76,8 @@ async function seed() {
         category: q.category,
         subtopic: q.subtopic,
         difficulty: q.difficulty,
+        usageScope: 'SEMUA' as const,
+        packageId: tryoutPkg1.id,
         questionText: q.questionText,
         options: q.options,
         correctOption: q.correctOption,
@@ -54,14 +85,30 @@ async function seed() {
         sourceFormat: 'SEED',
       }))
     );
-    console.log(`[Seed] ${SEED_QUESTIONS.length} soal SKD (30 TWK, 35 TIU, 45 TKP) berhasil dimasukkan.`);
+    console.log(`[Seed] ${SEED_QUESTIONS.length} soal SKD dimasukkan ke Tryout SKD Paket 1.`);
   } else {
-    console.log(`[Seed] Bank soal sudah terisi (${questionCount} soal), melewati seed soal.`);
+    // Migration helper for existing databases: attach unlinked TRYOUT/SEMUA questions to Paket 1 if Paket 1 has 0 questions
+    const [{ value: pkg1QCount }] = await db
+      .select({ value: count() })
+      .from(questions)
+      .where(eq(questions.packageId, tryoutPkg1.id));
+
+    if (pkg1QCount === 0) {
+      await db
+        .update(questions)
+        .set({ packageId: tryoutPkg1.id })
+        .where(and(isNull(questions.packageId), inArray(questions.usageScope, ['TRYOUT', 'SEMUA'])));
+      console.log('[Seed] Soal Tryout eksisting ditautkan otomatis ke Tryout SKD Paket 1.');
+    }
   }
 
-  // 3. Seed Custom Practice Packages if empty
-  const [{ value: pkgCount }] = await db.select({ value: count() }).from(practicePackages);
-  if (pkgCount === 0) {
+  // 4. Seed Custom Practice Packages (LATIHAN) if none exist
+  const [{ value: latihanPkgCount }] = await db
+    .select({ value: count() })
+    .from(practicePackages)
+    .where(eq(practicePackages.type, 'LATIHAN'));
+
+  if (latihanPkgCount === 0) {
     await db.insert(practicePackages).values([
       {
         title: 'Drill Cepat TIU Numerik & Logika',
@@ -123,7 +170,7 @@ async function seed() {
     console.log('[Seed] 4 paket Latihan Soal Kustom berhasil dibuat.');
   }
 
-  // 4. Seed Materials if empty
+  // 5. Seed Materials if empty
   const [{ value: matCount }] = await db.select({ value: count() }).from(materials);
   if (matCount === 0) {
     await db.insert(materials).values(

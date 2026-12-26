@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/db';
 import { examAttempts, practicePackages, questions } from '@/db/schema';
-import { and, desc, eq, ilike } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray } from 'drizzle-orm';
 import { requireUser } from '@/lib/auth';
 import { SKD_CONFIG } from '@/lib/skd';
 
@@ -51,18 +51,53 @@ export async function POST(req: Request) {
     const { mode, packageId } = parsed.data;
 
     if (mode === 'TRYOUT_SKD') {
-      const twkAll = await db
-        .select({ id: questions.id })
-        .from(questions)
-        .where(eq(questions.category, 'TWK'));
-      const tiuAll = await db
-        .select({ id: questions.id })
-        .from(questions)
-        .where(eq(questions.category, 'TIU'));
-      const tkpAll = await db
-        .select({ id: questions.id })
-        .from(questions)
-        .where(eq(questions.category, 'TKP'));
+      let targetPkg = null;
+      if (packageId) {
+        const [found] = await db
+          .select()
+          .from(practicePackages)
+          .where(
+            and(
+              eq(practicePackages.id, packageId),
+              eq(practicePackages.type, 'TRYOUT_SKD'),
+              eq(practicePackages.isActive, true)
+            )
+          )
+          .limit(1);
+        if (!found) {
+          return NextResponse.json(
+            { error: 'Paket Tryout SKD tidak ditemukan atau sedang nonaktif.' },
+            { status: 404 }
+          );
+        }
+        targetPkg = found;
+      } else {
+        const [firstActive] = await db
+          .select()
+          .from(practicePackages)
+          .where(and(eq(practicePackages.type, 'TRYOUT_SKD'), eq(practicePackages.isActive, true)))
+          .limit(1);
+        targetPkg = firstActive || null;
+      }
+
+      const poolFilter = targetPkg
+        ? eq(questions.packageId, targetPkg.id)
+        : inArray(questions.usageScope, ['TRYOUT', 'SEMUA']);
+
+      const [twkAll, tiuAll, tkpAll] = await Promise.all([
+        db
+          .select({ id: questions.id })
+          .from(questions)
+          .where(and(eq(questions.category, 'TWK'), poolFilter)),
+        db
+          .select({ id: questions.id })
+          .from(questions)
+          .where(and(eq(questions.category, 'TIU'), poolFilter)),
+        db
+          .select({ id: questions.id })
+          .from(questions)
+          .where(and(eq(questions.category, 'TKP'), poolFilter)),
+      ]);
 
       if (
         twkAll.length < SKD_CONFIG.QUOTA.TWK ||
@@ -71,24 +106,31 @@ export async function POST(req: Request) {
       ) {
         return NextResponse.json(
           {
-            error: `Bank soal belum mencukupi untuk Tryout SKD 110. Saat ini tersedia: TWK ${twkAll.length}/30, TIU ${tiuAll.length}/35, TKP ${tkpAll.length}/45.`,
+            error: `Soal pada ${targetPkg ? `"${targetPkg.title}"` : 'Tryout SKD'} belum mencukupi kuota 110 soal. Tersedia: TWK ${twkAll.length}/30, TIU ${tiuAll.length}/35, TKP ${tkpAll.length}/45.`,
           },
           { status: 400 }
         );
       }
 
-      const selectedTwk = shuffleArray(twkAll).slice(0, SKD_CONFIG.QUOTA.TWK).map((q) => q.id);
-      const selectedTiu = shuffleArray(tiuAll).slice(0, SKD_CONFIG.QUOTA.TIU).map((q) => q.id);
-      const selectedTkp = shuffleArray(tkpAll).slice(0, SKD_CONFIG.QUOTA.TKP).map((q) => q.id);
+      const shouldShuffle = targetPkg ? targetPkg.shuffleQuestions : true;
+      const selectedTwk = (shouldShuffle ? shuffleArray(twkAll) : twkAll)
+        .slice(0, SKD_CONFIG.QUOTA.TWK)
+        .map((q) => q.id);
+      const selectedTiu = (shouldShuffle ? shuffleArray(tiuAll) : tiuAll)
+        .slice(0, SKD_CONFIG.QUOTA.TIU)
+        .map((q) => q.id);
+      const selectedTkp = (shouldShuffle ? shuffleArray(tkpAll) : tkpAll)
+        .slice(0, SKD_CONFIG.QUOTA.TKP)
+        .map((q) => q.id);
       const questionIds = [...selectedTwk, ...selectedTiu, ...selectedTkp];
 
       const [attempt] = await db
         .insert(examAttempts)
         .values({
           userId: user.userId,
-          packageId: null,
+          packageId: targetPkg?.id ?? null,
           mode: 'TRYOUT_SKD',
-          title: 'Tryout SKD CPNS 110 Soal (Standar CAT BKN)',
+          title: targetPkg?.title || 'Tryout SKD CPNS 110 Soal (Standar CAT BKN)',
           status: 'IN_PROGRESS',
           durationSeconds: SKD_CONFIG.DURATION_SECONDS,
           questionIds,
@@ -108,14 +150,20 @@ export async function POST(req: Request) {
     const [pkg] = await db
       .select()
       .from(practicePackages)
-      .where(and(eq(practicePackages.id, packageId), eq(practicePackages.isActive, true)))
+      .where(
+        and(
+          eq(practicePackages.id, packageId),
+          eq(practicePackages.type, 'LATIHAN'),
+          eq(practicePackages.isActive, true)
+        )
+      )
       .limit(1);
 
     if (!pkg) {
       return NextResponse.json({ error: 'Paket latihan tidak ditemukan atau nonaktif.' }, { status: 404 });
     }
 
-    const filters = [];
+    const filters = [inArray(questions.usageScope, ['LATIHAN', 'SEMUA'])];
     if (pkg.category !== 'CAMPURAN') {
       filters.push(eq(questions.category, pkg.category));
     }
@@ -123,17 +171,14 @@ export async function POST(req: Request) {
       filters.push(ilike(questions.subtopic, `%${pkg.subtopic.trim()}%`));
     }
 
-    const pool =
-      filters.length > 0
-        ? await db
-            .select({ id: questions.id })
-            .from(questions)
-            .where(and(...filters))
-        : await db.select({ id: questions.id }).from(questions);
+    const pool = await db
+      .select({ id: questions.id })
+      .from(questions)
+      .where(and(...filters));
 
     if (pool.length === 0) {
       return NextResponse.json(
-        { error: 'Belum ada soal yang sesuai dengan filter paket latihan ini.' },
+        { error: 'Belum ada soal Latihan yang sesuai dengan kategori/subtopik paket ini.' },
         { status: 400 }
       );
     }

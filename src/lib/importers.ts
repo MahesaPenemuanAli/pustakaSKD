@@ -310,7 +310,7 @@ export function parseMoodleXmlQuestions(
     const feedbackMatch = block.match(/<generalfeedback[^>]*>[\s\S]*?<text>([\s\S]*?)<\/text>[\s\S]*?<\/generalfeedback>/i);
     const explanation = feedbackMatch ? stripHtml(feedbackMatch[1]) : '';
 
-    const tagsMatches = [...block.matchAll(/<tag>\s*<text>([\s\S]*?)<\/text>\s*<\/tag>/gi)].map((m) =>
+    const tagsMatches = Array.from(block.matchAll(/<tag>\s*<text>([\s\S]*?)<\/text>\s*<\/tag>/gi)).map((m) =>
       stripHtml(m[1])
     );
 
@@ -325,7 +325,7 @@ export function parseMoodleXmlQuestions(
       }
     }
 
-    const answerMatches = [...block.matchAll(/<answer\b[^>]*fraction=["']([^"']+)["'][^>]*>[\s\S]*?<text>([\s\S]*?)<\/text>[\s\S]*?<\/answer>/gi)];
+    const answerMatches = Array.from(block.matchAll(/<answer\b[^>]*fraction=["']([^"']+)["'][^>]*>[\s\S]*?<text>([\s\S]*?)<\/text>[\s\S]*?<\/answer>/gi));
     if (answerMatches.length < 2) {
       errors.push(`Soal XML #${index + 1}: kurang dari 2 elemen <answer>.`);
       return;
