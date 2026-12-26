@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<quiz>
+  <question type="multichoice">
+    <name><text>TWK - Integritas ASN</text></name>
+    <questiontext format="html">
+      <text><![CDATA[<p>Core values ASN yang ditetapkan secara nasional oleh Presiden Republik Indonesia adalah...</p>]]></text>
+    </questiontext>
+    <generalfeedback format="html">
+      <text><![CDATA[<p>BerAKHLAK merupakan akronim dari Berorientasi Pelayanan, Akuntabel, Kompeten, Harmonis, Loyal, Adaptif, dan Kolaboratif.</p>]]></text>
+    </generalfeedback>
+    <answer fraction="100"><text>BerAKHLAK</text></answer>
+    <answer fraction="0"><text>ANEKA</text></answer>
+    <answer fraction="0"><text>SATRIA</text></answer>
+    <answer fraction="0"><text>PRIMA</text></answer>
+    <answer fraction="0"><text>PASTI</text></answer>
+    <tags>
+      <tag><text>TWK</text></tag>
+      <tag><text>Integritas</text></tag>
+    </tags>
+  </question>
+</quiz>

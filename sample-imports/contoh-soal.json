@@ -1,0 +1,17 @@
+[
+  {
+    "category": "TIU",
+    "subtopic": "Deret Angka",
+    "difficulty": "SEDANG",
+    "questionText": "Tentukan angka selanjutnya dari deret berikut: 3, 7, 15, 31, 63, ...",
+    "options": [
+      { "key": "A", "text": "125", "score": 0 },
+      { "key": "B", "text": "127", "score": 5 },
+      { "key": "C", "text": "129", "score": 0 },
+      { "key": "D", "text": "131", "score": 0 },
+      { "key": "E", "text": "135", "score": 0 }
+    ],
+    "correctOption": "B",
+    "explanation": "Pola deret adalah (n × 2) + 1. Maka (63 × 2) + 1 = 127."
+  }
+]
